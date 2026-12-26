@@ -15,3 +15,7 @@ The first GitHub Actions run imports the upstream source and attempts a Windows 
 - Do not enter API keys until you have reviewed the provider settings and local storage.
 - Cloud AI providers necessarily receive the prompts sent to them; use a local provider for offline/private inference.
 - A source import and successful build are not a complete security audit.
+
+## Windows safety and enhancements
+
+See [the seven-part Windows hardening and capability plan](docs/WINDOWS-HARDENING.md) and the [conservative example configuration](configs/ultron/examples/windows-safe.toml). These are not a claim that every planned UI workflow is already implemented; the document distinguishes existing upstream capabilities from remaining integration work.
