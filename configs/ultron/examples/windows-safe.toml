@@ -1,0 +1,41 @@
+# Conservative Windows profile example.
+# Copy settings into your user config only after reviewing them.
+# This does not install Docker or download a local model.
+
+[intelligence]
+# Keep the user's currently configured provider/model; choose "local" and an
+# installed Ollama model for offline use. Cloud providers require an API key.
+provider = "local"
+
+[security]
+enabled = true
+scan_input = true
+scan_output = true
+mode = "redact"
+secret_scanner = true
+pii_scanner = true
+enforce_tool_confirmation = true
+ssrf_protection = true
+rate_limit_enabled = true
+local_engine_bypass = false
+local_tool_bypass = false
+profile = "personal"
+# Restrict file tools to a dedicated workspace after creating this directory.
+allowed_dirs = ["C:/Users/REPLACE_ME/UltronWorkspace"]
+
+[sandbox]
+# Set true only after installing and testing Docker Desktop.
+enabled = false
+runtime = "docker"
+timeout = 180
+max_concurrent = 1
+workspace = "C:/Users/REPLACE_ME/UltronWorkspace"
+
+[agent]
+context_from_memory = true
+
+[skills]
+enabled = true
+auto_discover = true
+auto_sync = false
+sandbox_dangerous = true
