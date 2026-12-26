@@ -103,3 +103,5 @@ jobs:
           name: Ultron-Windows-Installer
           path: frontend/src-tauri/target/release/bundle/nsis/*.exe
           if-no-files-found: error
+
+# Trigger initial Windows import/build run.
