@@ -101,7 +101,7 @@ jobs:
         working-directory: frontend
         run: npm ci
       - name: Install backend dependencies
-        run: uv sync --locked --extra desktop --extra inference-cloud --extra inference-google
+        run: uv sync --locked --extra desktop --extra voice --extra ultron-desktop --extra browser --extra inference-cloud --extra inference-google --group desktop-native
       - name: Build Windows installer
         working-directory: frontend
         run: npm run tauri -- build --bundles nsis
