@@ -1,0 +1,4 @@
+This repository is a derivative of OpenUltron by its upstream contributors.
+Upstream source: https://github.com/codeWithNitish01/OpenUltron
+Upstream license: Apache License 2.0 (see LICENSE).
+Modified for a Windows-only distribution. Android source and upstream CI workflows are excluded.
