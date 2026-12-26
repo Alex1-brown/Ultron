@@ -1,0 +1,105 @@
+name: Import OpenUltron Windows and build
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/windows-import-build.yml'
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: ultron-windows-import
+  cancel-in-progress: false
+jobs:
+  import-and-build:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout destination
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Import upstream Windows source
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          git clone --depth 1 https://github.com/codeWithNitish01/OpenUltron.git upstream
+          if ($LASTEXITCODE -ne 0) { throw "Could not clone upstream repository" }
+          # Keep the upstream application and skills; omit Android-only code,
+          # upstream automation workflows, and the bundled macOS Ollama binary.
+          Get-ChildItem upstream -Force | Where-Object { $_.Name -notin @(".git", "android", ".github") } | ForEach-Object {
+            Copy-Item $_.FullName -Destination . -Recurse -Force
+          }
+          if (Test-Path "docs/getting-started/android.md") { Remove-Item "docs/getting-started/android.md" -Force }
+          if (Test-Path "desktop/src-tauri/binaries/ollama-aarch64-apple-darwin") {
+            Remove-Item "desktop/src-tauri/binaries/ollama-aarch64-apple-darwin" -Force
+          }
+          if (Test-Path "frontend/src-tauri/binaries/ollama-aarch64-apple-darwin") {
+            Remove-Item "frontend/src-tauri/binaries/ollama-aarch64-apple-darwin" -Force
+          }
+          # Remove inherited references to the upstream author's release/update channel.
+          $cfg = "frontend/src-tauri/tauri.conf.json"
+          if (Test-Path $cfg) {
+            $json = Get-Content $cfg -Raw | ConvertFrom-Json
+            $json.plugins.updater.active = $false
+            $json.plugins.updater.endpoints = @()
+            $json | ConvertTo-Json -Depth 100 | Set-Content $cfg -Encoding utf8
+          }
+          @'
+          # Ultron — Windows build
+          
+          Windows-only derivative of [OpenUltron](https://github.com/codeWithNitish01/OpenUltron).
+          
+          This repository preserves the upstream Windows desktop application, interface and capabilities while excluding Android-only source and the upstream author's CI workflows.
+          
+          ## Build
+          Use Windows 10/11, Python 3.12, Node.js 22+, Rust stable and the dependencies in `pyproject.toml` and `frontend/package.json`.
+          
+          The first GitHub Actions run imports the upstream source and attempts a Windows desktop build. Downloadable installers appear under **Actions → Import OpenUltron Windows and build → Artifacts** if the build succeeds.
+          
+          ## Security notes
+          - Upstream attribution and Apache-2.0 license are retained.
+          - The upstream updater endpoint is disabled in this derivative.
+          - Do not enter API keys until you have reviewed the provider settings and local storage.
+          - Cloud AI providers necessarily receive the prompts sent to them; use a local provider for offline/private inference.
+          - A source import and successful build are not a complete security audit.
+          '@ | Set-Content README.md -Encoding utf8
+          @'
+          This repository is a derivative of OpenUltron by its upstream contributors.
+          Upstream source: https://github.com/codeWithNitish01/OpenUltron
+          Upstream license: Apache License 2.0 (see LICENSE).
+          Modified for a Windows-only distribution. Android source and upstream CI workflows are excluded.
+          '@ | Set-Content DERIVATION-NOTICE.txt -Encoding utf8
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Import OpenUltron upstream as Windows-only derivative"
+          git push origin HEAD:main
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+      - name: Install backend dependencies
+        run: uv sync --locked --extra desktop --extra inference-cloud --extra inference-google
+      - name: Build Windows installer
+        working-directory: frontend
+        run: npm run tauri -- build --bundles nsis
+      - name: Upload Windows installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: Ultron-Windows-Installer
+          path: frontend/src-tauri/target/release/bundle/nsis/*.exe
+          if-no-files-found: error
