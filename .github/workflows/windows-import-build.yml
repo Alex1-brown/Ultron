@@ -39,6 +39,7 @@ jobs:
           }
           # Remove nested clone metadata so Git tracks source files, not a submodule.
           if (Test-Path "upstream/.git") { Remove-Item "upstream/.git" -Recurse -Force }
+          if (Test-Path "upstream") { Remove-Item "upstream" -Recurse -Force }
           # Remove inherited references to the upstream author's release/update channel.
           $cfg = "frontend/src-tauri/tauri.conf.json"
           if (Test-Path $cfg) {
