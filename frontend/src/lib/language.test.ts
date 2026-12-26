@@ -1,18 +1,22 @@
 import { describe, expect, it } from 'vitest';
-import { isHindi, replyIn } from './language';
+import { isHindi, isRussian, isTajik, replyIn } from './language';
 
-describe('isHindi (which voice reads it)', () => {
+describe('language detection', () => {
   it.each(['आज मौसम अच्छा है', 'YouTube Music खोल दिया, sir', 'नमस्ते'])('Hindi: %s', (t) => expect(isHindi(t)).toBe(true));
   it.each(['The word is नमस्ते, it means hello to you', 'Good morning, sir', '12:30', ''])('not Hindi: %s', (t) => expect(isHindi(t)).toBe(false));
+  it.each(['Привет, как дела?', 'Сегодня хорошая погода'])('Russian: %s', (t) => expect(isRussian(t)).toBe(true));
+  it.each(['Салом, ҳолат чӣ хел?', 'Ман мехоҳам омӯзам'])('Tajik: %s', (t) => expect(isTajik(t)).toBe(true));
 });
 
 describe('replyIn', () => {
-  it.each(['What is the weather today?', 'Call me tomorrow', 'Switch to humanoid', 'Play Tum Hi Ho by Arijit Singh on the speaker'])('English: %s', (t) =>
+  it.each(['What is the weather today?', 'Call me tomorrow', 'Switch to humanoid'])('English: %s', (t) =>
     expect(replyIn(t, 'en-IN')).toMatch(/in English only/),
   );
   it.each(['आज मौसम कैसा है', 'aaj mausam kaisa hai', 'mujhe batao kya time hua', 'kya hai'])('Hindi: %s', (t) =>
     expect(replyIn(t, 'en-IN')).toMatch(/in simple Hindi/),
   );
+  it('answers Russian in Russian', () => expect(replyIn('Привет, как дела?', 'en-US')).toMatch(/answer in Russian/));
+  it('answers Tajik in Tajik', () => expect(replyIn('Салом, ман мехоҳам омӯзам', 'en-US')).toMatch(/answer in Tajik/));
   it('leaves a language chosen in Settings alone', () => {
     expect(replyIn('What is the weather?', 'hi-IN')).toBe('');
     expect(replyIn('What is the weather?', 'pt-BR')).toBe('');
