@@ -23,6 +23,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
+          if (Test-Path "upstream") { Remove-Item "upstream" -Recurse -Force }
           git clone --depth 1 https://github.com/codeWithNitish01/OpenUltron.git upstream
           if ($LASTEXITCODE -ne 0) { throw "Could not clone upstream repository" }
           # Keep the upstream application and skills; omit Android-only code,
