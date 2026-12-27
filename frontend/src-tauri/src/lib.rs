@@ -1637,14 +1637,8 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
             let mut s = status.lock().await;
             s.error = Some(if stderr.is_empty() {
                 format!(
-                    "Ultron server exited (code {}) before becoming ready.\n\n\
-                     No stderr output. Check that:\n\
-                     1. uv is installed ({})\n\
-                     2. The OpenUltron repo is at {}\n\
-                     3. 'uv sync' completes in that directory",
-                    code_str,
-                    uv_bin,
-                    root.display(),
+                    "Ultron server exited (code {}) before becoming ready.\\n\\nStderr:\\n{}",
+                    code_str, stderr,
                 )
             } else {
                 format!(
@@ -1659,12 +1653,7 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
             let mut s = status.lock().await;
             s.error = Some(if stderr.is_empty() {
                 format!(
-                    "Ultron server did not become ready within 10 minutes. Check that:\n\
-                     1. uv is installed ({})\n\
-                     2. The OpenUltron repo is at {}\n\
-                     3. Run 'uv sync' in that directory",
-                    uv_bin,
-                    root.display(),
+                    "Ultron server did not become ready within 10 minutes.\\n\\nThe bundled Python runtime or backend dependencies may be missing.",
                 )
             } else {
                 format!(
@@ -1929,21 +1918,23 @@ async fn fetch_models(api_url: String) -> Result<serde_json::Value, String> {
 
 #[tauri::command]
 async fn run_ultron_command(args: Vec<String>) -> Result<String, String> {
-    let uv_bin = resolve_bin("uv");
+    let root = find_project_root().ok_or_else(|| "OpenUltron backend folder was not found.".to_string())?;
+    let resource_root = root.parent().unwrap_or(&root);
+    let python_candidates = [
+        resource_root.join("python").join("python.exe"),
+        resource_root.join("resources").join("python").join("python.exe"),
+    ];
+    let python_bin = python_candidates.iter().find(|p| p.is_file()).cloned()
+        .ok_or_else(|| "Bundled Python runtime is missing. Reinstall the complete Ultron package.".to_string())?;
 
-    let mut cmd_args = vec!["run".to_string(), "ultron".to_string()];
-    cmd_args.extend(args.iter().cloned());
-
-    let mut cmd = tokio::process::Command::new(&uv_bin);
-    cmd.args(&cmd_args);
+    let mut cmd = tokio::process::Command::new(&python_bin);
+    cmd.arg("-c").arg("from ultron.cli import main; main()").args(args.iter());
     // Run from the project root so `uv run ultron` resolves the OpenUltron
     // project regardless of the app's launch cwd. In a packaged install the
     // cwd isn't the checkout, so without this `ultron` isn't found and the
     // backend never starts — the UI then shows "Failed to get response"
     // (see #531).
-    if let Some(ref root) = find_project_root() {
-        cmd.current_dir(root);
-    }
+    cmd.current_dir(&root);
 
     let is_serve = args.first().map(|a| a.as_str() == "serve").unwrap_or(false);
 
