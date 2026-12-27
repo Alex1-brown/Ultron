@@ -2571,7 +2571,7 @@ name = "openjarvis-rust"
 version = "0.1.0"
 source = { path = "wheels/openjarvis_rust-0.1.0-cp312-cp312-win_amd64.whl" }
 wheels = [
-    { filename = "openjarvis_rust-0.1.0-cp312-cp312-win_amd64.whl", hash = "sha256:1d949edba7715481f365a19670b3840fb5245090f907d0bf4e2f937f1dfc1f59" },
+    { filename = "openjarvis_rust-0.1.0-cp312-cp312-win_amd64.whl", hash = "sha256:9e304b4577214291bb1522ccab2a85692ca55fddace254e3614d5e8523deb534" },
 ]
 
 [[package]]
