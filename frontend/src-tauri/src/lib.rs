@@ -1508,8 +1508,6 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
         return;
     }
 
-    let root = project_root.as_ref().unwrap();
-
     // Production Windows builds ship a portable CPython runtime and all
     // Python dependencies under the Tauri resources directory. Never run
     // uv sync, cargo, git clone, or a package installer on the user's PC.
