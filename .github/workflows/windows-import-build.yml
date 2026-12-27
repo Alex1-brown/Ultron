@@ -121,6 +121,46 @@ jobs:
           git fetch origin $targetBranch
           git rebase "origin/$targetBranch"
           git push origin "HEAD:$targetBranch"
+      - name: Bundle offline Python backend
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $bundle = "frontend/src-tauri/resources"
+          $pythonRoot = Join-Path $bundle "python"
+          $site = Join-Path $pythonRoot "Lib/site-packages"
+          $backend = Join-Path $bundle "src"
+          New-Item -ItemType Directory -Force -Path $pythonRoot, $site, $backend | Out-Null
+
+          # The end-user PC receives a portable CPython runtime, not uv or a build toolchain.
+          $pythonZip = Join-Path $env:RUNNER_TEMP "python-3.12.10-embed-amd64.zip"
+          Invoke-WebRequest "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip" -OutFile $pythonZip
+          Expand-Archive -Path $pythonZip -DestinationPath $pythonRoot -Force
+          @"
+          python312.zip
+          .
+          Lib\\site-packages
+          import site
+          "@ | Set-Content (Join-Path $pythonRoot "python312._pth") -Encoding ascii
+
+          # Install all desktop/backend dependencies into the portable runtime.
+          python -m pip install --disable-pip-version-check --no-warn-script-location --target $site ".[desktop,voice,ultron-desktop,browser,inference-cloud,inference-google]"
+          if ($LASTEXITCODE -ne 0) { throw "Could not install the offline Python dependencies" }
+          $nativeWheel = Get-ChildItem "wheels\\openjarvis_rust-*.whl" | Select-Object -First 1
+          if (-not $nativeWheel) { throw "Prebuilt openjarvis_rust wheel is missing" }
+          python -m pip install --disable-pip-version-check --no-warn-script-location --no-deps --target $site $nativeWheel.FullName
+          if ($LASTEXITCODE -ne 0) { throw "Could not install the prebuilt Rust extension" }
+
+          # Keep backend source/configuration beside the bundled runtime.
+          Copy-Item "src" -Destination $backend -Recurse -Force
+          if (Test-Path "configs") { Copy-Item "configs" -Destination $backend -Recurse -Force }
+          if (Test-Path "scripts") { Copy-Item "scripts" -Destination $backend -Recurse -Force }
+          Copy-Item "pyproject.toml", "README.md" -Destination $backend -Force
+          if (Test-Path "LICENSE") { Copy-Item "LICENSE" -Destination $backend -Force }
+
+          # Smoke-test the exact embedded interpreter and native extension before packaging.
+          $embeddedPython = Join-Path $pythonRoot "python.exe"
+          & $embeddedPython -c "import ultron, openjarvis_rust; from ultron.cli import main; print('OFFLINE_BACKEND_OK')"
+          if ($LASTEXITCODE -ne 0) { throw "Bundled backend smoke test failed" }
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
