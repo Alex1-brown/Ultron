@@ -288,6 +288,13 @@ fn resolve_bin(name: &str) -> String {
 /// Checks OPENJARVIS_ROOT env var, the checkout beside the executable,
 /// then walks up from the executable before probing common clone locations.
 fn find_project_root() -> Option<std::path::PathBuf> {
+    // Prefer the backend shipped with this installer over any development checkout.
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(root) = project_root_near_executable(&exe) {
+            return Some(root);
+        }
+    }
+
     // 1. Explicit env var override
     if let Ok(root) = std::env::var("OPENJARVIS_ROOT") {
         let path = std::path::PathBuf::from(&root);
@@ -374,9 +381,15 @@ fn project_root_near_executable(exe: &std::path::Path) -> Option<std::path::Path
 
     // The Windows installer places the desktop executable in OpenUltron/ and
     // clones the matching Python backend into OpenUltron/src/.
-    let installed_checkout = exe_dir.join("src");
-    if installed_checkout.join("pyproject.toml").is_file() {
-        return Some(installed_checkout);
+    // Tauri resource layouts differ slightly between development and NSIS installs.
+    for bundled in [
+        exe_dir.join("resources").join("src"),
+        exe_dir.join("resources").join("resources").join("src"),
+        exe_dir.join("src"),
+    ] {
+        if bundled.join("pyproject.toml").is_file() {
+            return Some(bundled);
+        }
     }
 
     // Development builds and app bundles may sit inside the checkout.
@@ -1276,38 +1289,6 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
         s.detail = "Starting API server...".into();
     }
 
-    let uv_bin = resolve_bin("uv");
-
-    // Verify uv is actually installed. Concrete per-OS instructions —
-    // the generic "install it from astral.sh" was the #1 source of
-    // confusion on the Discord support thread; users couldn't tell whether
-    // to use winget, scoop, pip, or the official installer.
-    if !std::path::Path::new(&uv_bin).exists() && uv_bin == "uv" {
-        let mut s = status.lock().await;
-        #[cfg(target_os = "windows")]
-        let msg = "Could not find 'uv' (Python package manager). \
-                   To install on Windows, open PowerShell and run:\n\n\
-                   powershell -ExecutionPolicy Bypass -c \"irm https://astral.sh/uv/install.ps1 | iex\"\n\n\
-                   Then close and relaunch this app. \
-                   (If the install completes but the app still can't find uv, \
-                   you may need to log out and back in so PATH refreshes.)";
-        #[cfg(target_os = "macos")]
-        let msg = "Could not find 'uv' (Python package manager). \
-                   To install on macOS, open Terminal and run:\n\n\
-                   curl -LsSf https://astral.sh/uv/install.sh | sh\n\n\
-                   Then relaunch this app.";
-        #[cfg(target_os = "linux")]
-        let msg = "Could not find 'uv' (Python package manager). \
-                   To install on Linux, open a terminal and run:\n\n\
-                   curl -LsSf https://astral.sh/uv/install.sh | sh\n\n\
-                   Then relaunch this app.";
-        #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
-        let msg = "Could not find 'uv' (Python package manager). \
-                   Install it from https://astral.sh/uv then relaunch.";
-        s.error = Some(msg.into());
-        return;
-    }
-
     let mut project_root = find_project_root();
 
     if project_root.is_none() {
@@ -1529,75 +1510,27 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
 
     let root = project_root.as_ref().unwrap();
 
-    // The native extension is precompiled in the fork wheel; Cargo is not needed on user PCs.
-
-    // Install dependencies automatically (handles fresh clones).
-    //
-    // Previously we ran `uv sync` with both stdout AND stderr piped to
-    // /dev/null and discarded the exit code (`let _ = …`). When `uv sync`
-    // failed — Windows path issues, network problems, lockfile conflicts —
-    // the user saw no error, the boot continued, `uv run ultron serve`
-    // then ran in an under-provisioned venv, and the user waited the full
-    // 600s health-check window before getting "Ultron server did not
-    // become healthy in time" with no actionable detail (issue #331).
-    //
-    // Now: capture stderr, check the exit status, surface a useful error
-    // to the user BEFORE the long server-start wait. The status detail
-    // message also indicates this can take a couple of minutes on first
-    // boot so users don't restart the app thinking it's stuck.
-    {
+    // Production Windows builds ship a portable CPython runtime and all
+    // Python dependencies under the Tauri resources directory. Never run
+    // uv sync, cargo, git clone, or a package installer on the user's PC.
+    let root = project_root.as_ref().unwrap();
+    let resource_root = root.parent().unwrap_or(root);
+    let python_candidates = [
+        resource_root.join("python").join("python.exe"),
+        resource_root.join("resources").join("python").join("python.exe"),
+    ];
+    let python_bin = python_candidates.iter().find(|p| p.is_file()).cloned();
+    let Some(python_bin) = python_bin else {
         let mut s = status.lock().await;
-        s.detail = "Installing dependencies (uv sync — may take 1-2 min on first boot)...".into();
-    }
-    let mut sync_cmd = tokio::process::Command::new(&uv_bin);
-    sync_cmd
-        .args([
-            "sync",
-            "--python",
-            "cpython-3.12-windows-x86_64-none",
-            "--extra",
-            "desktop",
-            "--extra",
-            "inference-cloud",
-            "--extra",
-            "inference-google",
-            // openjarvis_rust lives in a uv dependency group (not the published
-            // `desktop` extra) so pip installs from PyPI don't require it (#584).
-            "--group",
-            "desktop-native",
-        ])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .current_dir(root);
-    // Avoid LD_LIBRARY_PATH leak when running inside an AppImage (#455).
-    prepare_subprocess_for_appimage(&mut sync_cmd);
-    prepare_backend_python(&mut sync_cmd);
-    add_cargo_bin_to_path(&mut sync_cmd);
-    sync_cmd.kill_on_drop(true);
-    let sync_output = sync_cmd.output().await;
-    match sync_output {
-        Ok(out) if !out.status.success() => {
-            let stderr = String::from_utf8_lossy(&out.stderr);
-            let mut s = status.lock().await;
-            s.error = Some(format_uv_sync_failure(root, out.status.code(), &stderr));
-            return;
-        }
-        Err(e) => {
-            let mut s = status.lock().await;
-            s.error = Some(format_uv_sync_spawn_error(root, &uv_bin, &e.to_string()));
-            return;
-        }
-        Ok(_) => {} // success — fall through
-    }
-
-    {
-        let mut s = status.lock().await;
-        s.detail = "Verifying Rust extension (openjarvis_rust)...".into();
-    }
-    if let Err(err) = verify_openjarvis_rust_extension(root, &uv_bin).await {
-        let mut s = status.lock().await;
-        s.error = Some(err);
+        s.error = Some(format!(
+            "The bundled Python runtime is missing. Expected it beside the backend at {}. Reinstall the complete Ultron Windows package.",
+            resource_root.display()
+        ));
         return;
+    };
+    {
+        let mut s = status.lock().await;
+        s.detail = "Starting the bundled offline backend...".into();
     }
 
     {
@@ -1605,10 +1538,8 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
         s.detail = format!("Starting API server from {}...", root.display());
     }
 
-    let mut cmd = tokio::process::Command::new(&uv_bin);
+    let mut cmd = tokio::process::Command::new(&python_bin);
     let mut serve_argv: Vec<String> = vec![
-        "run".into(),
-        "ultron".into(),
         "serve".into(),
         "--port".into(),
         ULTRON_PORT.to_string(),
@@ -1627,7 +1558,9 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
             ),
         }
     }
-    cmd.args(&serve_argv)
+    cmd.arg("-c")
+        .arg("from ultron.cli import main; main()")
+        .args(&serve_argv)
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
         .current_dir(root);
@@ -1684,7 +1617,7 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
                 ULTRON_PORT,
                 // Show the args actually passed (after `serve --port <port>`),
                 // including any post-fallback `--model` override.
-                match serve_argv.get(5..) {
+                match serve_argv.get(3..) {
                     Some(rest) if !rest.is_empty() => format!(" {}", rest.join(" ")),
                     _ => String::new(),
                 },
