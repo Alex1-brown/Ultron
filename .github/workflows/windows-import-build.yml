@@ -50,6 +50,9 @@ jobs:
           # Restrict uv resolution to that runtime/platform so it does not try
           # to solve this Windows-only wheel for unrelated Python/platform targets.
           $pyproject = $pyproject.Replace('requires-python = ">=3.11,<3.14"', 'requires-python = ">=3.12,<3.13"')
+          # vLLM is a Linux-only inference backend; its CUDA/NCCL dependency chain cannot resolve on Windows.
+          # Keep the extra available on Linux, but exclude it from the Windows lock/build target.
+          $pyproject = $pyproject.Replace('inference-vllm = ["vllm>=0.32.0"]', 'inference-vllm = ["vllm>=0.32.0; sys_platform == ''linux''"]')
           if (-not $pyproject.Contains("[tool.uv]")) {
             $uvConfig = "[tool.uv]" + [Environment]::NewLine + 'environments = ["sys_platform == ''win32'' and platform_machine == ''AMD64''"]' + [Environment]::NewLine + [Environment]::NewLine + "[tool.uv.sources]"
             $pyproject = $pyproject.Replace("[tool.uv.sources]", $uvConfig)
