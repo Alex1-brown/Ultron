@@ -46,8 +46,8 @@ jobs:
           $wheel = Get-ChildItem "wheels\openjarvis_rust-*.whl" | Select-Object -First 1
           if (-not $wheel) { throw "The openjarvis_rust wheel was not produced" }
           $pyproject = Get-Content "pyproject.toml" -Raw
-          $source = "path = ""rust/crates/ultron-python"""
-          $replacement = "path = ""wheels/" + $wheel.Name + """"
+          $source = 'path = "rust/crates/ultron-python"'
+          $replacement = 'path = "wheels/' + $wheel.Name + '"'
           if (-not $pyproject.Contains($source)) { throw "Could not find the native dependency source in pyproject.toml" }
           Set-Content "pyproject.toml" ($pyproject.Replace($source, $replacement)) -Encoding utf8
           uv lock
@@ -56,7 +56,7 @@ jobs:
           $tauriText = Get-Content $tauri -Raw
           $tauriText = $tauriText.Replace("https://github.com/codeWithNitish01/OpenUltron.git", "https://github.com/Alex1-brown/Ultron.git")
           $tauriText = $tauriText.Replace("uv sync --extra desktop --extra inference-cloud --extra inference-google --group desktop-native", "uv sync --python cpython-3.12-windows-x86_64-none --extra desktop --extra inference-cloud --extra inference-google --group desktop-native")
-          $tauriText = $tauriText.Replace("            ""sync"",", "            ""sync""," + [Environment]::NewLine + "            ""--python""," + [Environment]::NewLine + "            ""cpython-3.12-windows-x86_64-none"",")
+          $tauriText = $tauriText.Replace('            "sync",', '            "sync",' + [Environment]::NewLine + '            "--python",' + [Environment]::NewLine + '            "cpython-3.12-windows-x86_64-none",')
           $tauriText = [regex]::Replace($tauriText, '(?s)    let cargo_bin = resolve_bin\("cargo"\);.*?    // Install dependencies automatically', "    // The native extension is precompiled in the fork wheel; Cargo is not needed on user PCs." + [Environment]::NewLine + [Environment]::NewLine + "    // Install dependencies automatically")
           Set-Content $tauri $tauriText -Encoding utf8
           if (Test-Path "docs/getting-started/android.md") { Remove-Item "docs/getting-started/android.md" -Force }
