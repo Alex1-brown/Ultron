@@ -53,7 +53,10 @@
       "certificateThumbprint": null,
       "digestAlgorithm": "sha256",
       "timestampUrl": "http://timestamp.digicert.com"
-    }
+    },
+    "resources": [
+      "resources/**"
+    ]
   },
   "plugins": {
     "updater": {
