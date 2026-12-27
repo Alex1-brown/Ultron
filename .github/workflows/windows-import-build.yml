@@ -106,9 +106,10 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
           git commit -m "Import OpenUltron upstream as Windows-only derivative"
-          git fetch origin main
-          git rebase origin/main
-          git push origin HEAD:main
+          $targetBranch = $env:GITHUB_REF_NAME
+          git fetch origin $targetBranch
+          git rebase "origin/$targetBranch"
+          git push origin "HEAD:$targetBranch"
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
