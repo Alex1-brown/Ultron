@@ -10,7 +10,7 @@ const OLLAMA_PORT: u16 = 11434;
 const ULTRON_PORT: u16 = 8000;
 #[cfg(not(all(target_os = "windows", target_arch = "aarch64")))]
 const DESKTOP_UV_SYNC_COMMAND: &str =
-    "uv sync --extra desktop --extra inference-cloud --extra inference-google --group desktop-native";
+    "uv sync --python cpython-3.12-windows-x86_64-none --extra desktop --extra inference-cloud --extra inference-google --group desktop-native";
 #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
 const DESKTOP_UV_SYNC_COMMAND: &str =
     "uv sync --python cpython-3.12-windows-x86_64-none --extra desktop --extra inference-cloud --extra inference-google --group desktop-native";
@@ -401,9 +401,36 @@ struct ChildHandle {
 }
 
 impl ChildHandle {
+    /// Ask it to stop, then force it. `uv run` starts the real server as its own
+    /// child, and killing uv outright left that server running for good: the next
+    /// launch attached to it and ran old code. So the whole process group is told.
     async fn kill(&mut self) {
+        #[cfg(unix)]
+        if let Some(pid) = self.child.id() {
+            signal_group(pid, "-TERM").await;
+            if tokio::time::timeout(Duration::from_secs(4), self.child.wait())
+                .await
+                .is_ok()
+            {
+                // uv is gone; anything it left behind goes too.
+                signal_group(pid, "-KILL").await;
+                return;
+            }
+            signal_group(pid, "-KILL").await;
+        }
         let _ = self.child.kill().await;
     }
+}
+
+/// Signal every process in the group `pid` leads (see `spawn_owned_child`).
+#[cfg(unix)]
+async fn signal_group(pid: u32, signal: &str) {
+    let _ = tokio::process::Command::new("/bin/kill")
+        .args([signal, "--", &format!("-{}", pid)])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .await;
 }
 
 /// Spawn a subprocess whose lifetime cannot escape the async operation that
@@ -415,6 +442,8 @@ impl ChildHandle {
 /// `kill_on_drop(true)` before `output()`).
 fn spawn_owned_child(cmd: &mut tokio::process::Command) -> std::io::Result<tokio::process::Child> {
     cmd.kill_on_drop(true);
+    #[cfg(unix)]
+    cmd.process_group(0); // so ChildHandle::kill reaches its children too
     cmd.spawn()
 }
 
@@ -1321,7 +1350,7 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
                 "clone",
                 "--depth",
                 "1",
-                "https://github.com/codeWithNitish01/OpenUltron.git",
+                "https://github.com/Alex1-brown/Ultron.git",
                 &clone_target,
             ])
             .stdout(std::process::Stdio::null())
@@ -1339,7 +1368,7 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
                     let mut s = status.lock().await;
                     s.error = Some(format!(
                         "Failed to download OpenUltron: {}. \
-                         Clone manually: git clone https://github.com/codeWithNitish01/OpenUltron.git {}",
+                         Clone manually: git clone https://github.com/Alex1-brown/Ultron.git {}",
                         stderr.trim(),
                         clone_target,
                     ));
@@ -1349,7 +1378,7 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
                     let mut s = status.lock().await;
                     s.error = Some(format!(
                         "Failed to download OpenUltron: {}. \
-                         Clone manually: git clone https://github.com/codeWithNitish01/OpenUltron.git {}",
+                         Clone manually: git clone https://github.com/Alex1-brown/Ultron.git {}",
                         e, clone_target,
                     ));
                     return;
@@ -1500,12 +1529,7 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
 
     let root = project_root.as_ref().unwrap();
 
-    let cargo_bin = resolve_bin("cargo");
-    if !std::path::Path::new(&cargo_bin).exists() && cargo_bin == "cargo" {
-        let mut s = status.lock().await;
-        s.error = Some(format_missing_rust_toolchain());
-        return;
-    }
+    // The native extension is precompiled in the fork wheel; Cargo is not needed on user PCs.
 
     // Install dependencies automatically (handles fresh clones).
     //
@@ -1529,6 +1553,8 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
     sync_cmd
         .args([
             "sync",
+            "--python",
+            "cpython-3.12-windows-x86_64-none",
             "--extra",
             "desktop",
             "--extra",
@@ -3479,9 +3505,11 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building OpenUltron Desktop")
         .run(move |_app, event| {
-            if let tauri::RunEvent::ExitRequested { .. } = event {
+            // Exit, not ExitRequested: macOS's own Quit (Cmd+Q) only sends Exit. And
+            // wait for it, or the app is gone before the server has been stopped.
+            if let tauri::RunEvent::Exit = event {
                 let b = backend.clone();
-                tauri::async_runtime::spawn(async move {
+                tauri::async_runtime::block_on(async move {
                     b.lock().await.stop_all().await;
                 });
             }
@@ -4469,4 +4497,34 @@ mod tests {
             }
         }
     }
+
+    /// `uv run` starts the real server as its own child; quitting must stop both.
+    #[cfg(unix)]
+    #[test]
+    fn stopping_the_backend_stops_what_it_started() {
+        let alive = |pid: &str| {
+            std::process::Command::new("/bin/kill")
+                .args(["-0", pid])
+                .stderr(std::process::Stdio::null())
+                .status()
+                .unwrap()
+                .success()
+        };
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            use tokio::io::AsyncBufReadExt;
+            use super::{spawn_owned_child, ChildHandle, Duration};
+            let mut cmd = tokio::process::Command::new("/bin/sh");
+            cmd.args(["-c", "sleep 60 & echo $!; wait"])
+                .stdout(std::process::Stdio::piped());
+            let mut child = spawn_owned_child(&mut cmd).unwrap();
+            let mut lines = tokio::io::BufReader::new(child.stdout.take().unwrap()).lines();
+            let grandchild = lines.next_line().await.unwrap().unwrap();
+            assert!(alive(&grandchild));
+            ChildHandle { child }.kill().await;
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            assert!(!alive(&grandchild));
+        });
+    }
 }
+
