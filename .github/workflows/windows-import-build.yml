@@ -89,7 +89,7 @@ jobs:
             $json = Get-Content $cfg -Raw | ConvertFrom-Json
             $json.plugins.updater.active = $false
             $json.plugins.updater.endpoints = @()
-            $json.bundle | Add-Member -MemberType NoteProperty -Name resources -Value @("resources/**") -Force
+            $json.bundle | Add-Member -MemberType NoteProperty -Name resources -Value @("resources/**/*") -Force
             $json | ConvertTo-Json -Depth 100 | Set-Content $cfg -Encoding utf8
           }
           @'
