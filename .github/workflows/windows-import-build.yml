@@ -46,6 +46,14 @@ jobs:
           $wheel = Get-ChildItem "wheels\openjarvis_rust-*.whl" | Select-Object -First 1
           if (-not $wheel) { throw "The openjarvis_rust wheel was not produced" }
           $pyproject = Get-Content "pyproject.toml" -Raw
+          # This derivative targets Windows x64 and bundles a CPython 3.12 wheel.
+          # Restrict uv resolution to that runtime/platform so it does not try
+          # to solve this Windows-only wheel for unrelated Python/platform targets.
+          $pyproject = $pyproject.Replace('requires-python = ">=3.11,<3.14"', 'requires-python = ">=3.12,<3.13"')
+          if (-not $pyproject.Contains("[tool.uv]")) {
+            $uvConfig = "[tool.uv]" + [Environment]::NewLine + 'environments = ["sys_platform == \'win32\' and platform_machine == \'AMD64\'"]' + [Environment]::NewLine + [Environment]::NewLine + "[tool.uv.sources]"
+            $pyproject = $pyproject.Replace("[tool.uv.sources]", $uvConfig)
+          }
           $source = 'path = "rust/crates/ultron-python"'
           $replacement = 'path = "wheels/' + $wheel.Name + '"'
           if (-not $pyproject.Contains($source)) { throw "Could not find the native dependency source in pyproject.toml" }
