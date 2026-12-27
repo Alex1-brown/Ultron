@@ -34,11 +34,14 @@ jobs:
           if (Test-Path "upstream") { Remove-Item "upstream" -Recurse -Force }
           git clone --depth 1 https://github.com/codeWithNitish01/OpenUltron.git upstream
           if ($LASTEXITCODE -ne 0) { throw "Could not clone upstream repository" }
+          # Preserve the fork's patched desktop launcher; upstream import must not restore uv sync.
+          $desktopPatch = Get-Content "frontend/src-tauri/src/lib.rs" -Raw
           # Keep the upstream application and skills; omit Android-only code,
           # upstream automation workflows, and the bundled macOS Ollama binary.
           Get-ChildItem upstream -Force | Where-Object { $_.Name -notin @(".git", "android", ".github") } | ForEach-Object {
             Copy-Item $_.FullName -Destination . -Recurse -Force
           }
+          Set-Content "frontend/src-tauri/src/lib.rs" $desktopPatch -Encoding utf8
           # Compile the native extension on GitHub, not on the end-user PC.
           New-Item -ItemType Directory -Force -Path "wheels" | Out-Null
           uvx --from maturin maturin build --release --manifest-path rust/crates/ultron-python/Cargo.toml --interpreter python --out wheels
@@ -86,6 +89,7 @@ jobs:
             $json = Get-Content $cfg -Raw | ConvertFrom-Json
             $json.plugins.updater.active = $false
             $json.plugins.updater.endpoints = @()
+            $json.bundle.resources = @("resources/**")
             $json | ConvertTo-Json -Depth 100 | Set-Content $cfg -Encoding utf8
           }
           @'
