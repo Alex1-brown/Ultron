@@ -142,14 +142,14 @@ jobs:
           @"
           python312.zip
           .
-          Lib\\site-packages
+          Lib\site-packages
           import site
           "@ | Set-Content (Join-Path $pythonRoot "python312._pth") -Encoding ascii
 
           # Install all desktop/backend dependencies into the portable runtime.
           python -m pip install --disable-pip-version-check --no-warn-script-location --target $site ".[desktop,voice,ultron-desktop,browser,inference-cloud,inference-google]"
           if ($LASTEXITCODE -ne 0) { throw "Could not install the offline Python dependencies" }
-          $nativeWheel = Get-ChildItem "wheels\\openjarvis_rust-*.whl" | Select-Object -First 1
+          $nativeWheel = Get-ChildItem "wheels\openjarvis_rust-*.whl" | Select-Object -First 1
           if (-not $nativeWheel) { throw "Prebuilt openjarvis_rust wheel is missing" }
           python -m pip install --disable-pip-version-check --no-warn-script-location --no-deps --target $site $nativeWheel.FullName
           if ($LASTEXITCODE -ne 0) { throw "Could not install the prebuilt Rust extension" }
