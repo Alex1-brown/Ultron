@@ -11,7 +11,7 @@ readme = "README.md"
 # cp314 Windows wheel, so under Python 3.14 uv would compile numpy from source
 # (Meson) and fail on Windows boxes without a C toolchain (#350). Cap to the
 # range that has prebuilt wheels; matches the classifiers (3.11–3.13).
-requires-python = ">=3.11,<3.14"
+requires-python = ">=3.12,<3.13"
 license = {text = "Apache-2.0"}
 authors = [
     {name = "Nitish"},
@@ -67,7 +67,7 @@ dev = [
 ]
 inference-mlx = ["mlx-lm>=0.31.1; sys_platform == 'darwin'"]
 # 0.32 fixes the 0.31 security advisories while retaining the PyTorch 2.13 stack.
-inference-vllm = ["vllm>=0.32.0"]
+inference-vllm = ["vllm>=0.32.0; sys_platform == 'linux'"]
 inference-cloud = [
     "openai>=1.30",
     "anthropic>=0.30",
@@ -255,8 +255,11 @@ git_describe_command = [
 # Such builds can inject the real version via SETUPTOOLS_SCM_PRETEND_VERSION.
 fallback_version = "0.0.0+unknown"
 
+[tool.uv]
+environments = ["sys_platform == 'win32' and platform_machine == 'AMD64'"]
+
 [tool.uv.sources]
-openjarvis-rust = { path = "rust/crates/ultron-python" }
+openjarvis-rust = { path = "wheels/openjarvis_rust-0.1.0-cp312-cp312-win_amd64.whl" }
 
 [tool.hatch.build.targets.sdist]
 # Tauri release bundles carry these executables; Python source distributions
@@ -343,3 +346,4 @@ dev = [
 desktop-native = [
     "openjarvis-rust",
 ]
+

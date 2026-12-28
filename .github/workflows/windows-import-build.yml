@@ -19,6 +19,14 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: Install Python for native wheel
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+      - name: Install Rust on GitHub runner only
+        uses: dtolnay/rust-toolchain@stable
       - name: Import upstream Windows source
         shell: pwsh
         run: |
@@ -26,11 +34,45 @@ jobs:
           if (Test-Path "upstream") { Remove-Item "upstream" -Recurse -Force }
           git clone --depth 1 https://github.com/codeWithNitish01/OpenUltron.git upstream
           if ($LASTEXITCODE -ne 0) { throw "Could not clone upstream repository" }
+          # Preserve the fork's patched desktop launcher; upstream import must not restore uv sync.
+          $desktopPatch = Get-Content "frontend/src-tauri/src/lib.rs" -Raw
           # Keep the upstream application and skills; omit Android-only code,
           # upstream automation workflows, and the bundled macOS Ollama binary.
           Get-ChildItem upstream -Force | Where-Object { $_.Name -notin @(".git", "android", ".github") } | ForEach-Object {
             Copy-Item $_.FullName -Destination . -Recurse -Force
           }
+          Set-Content "frontend/src-tauri/src/lib.rs" $desktopPatch -Encoding utf8
+          # Compile the native extension on GitHub, not on the end-user PC.
+          New-Item -ItemType Directory -Force -Path "wheels" | Out-Null
+          uvx --from maturin maturin build --release --manifest-path rust/crates/ultron-python/Cargo.toml --interpreter python --out wheels
+          if ($LASTEXITCODE -ne 0) { throw "Could not build the precompiled openjarvis_rust wheel" }
+          $wheel = Get-ChildItem "wheels\openjarvis_rust-*.whl" | Select-Object -First 1
+          if (-not $wheel) { throw "The openjarvis_rust wheel was not produced" }
+          $pyproject = Get-Content "pyproject.toml" -Raw
+          # This derivative targets Windows x64 and bundles a CPython 3.12 wheel.
+          # Restrict uv resolution to that runtime/platform so it does not try
+          # to solve this Windows-only wheel for unrelated Python/platform targets.
+          $pyproject = $pyproject.Replace('requires-python = ">=3.11,<3.14"', 'requires-python = ">=3.12,<3.13"')
+          # vLLM is a Linux-only inference backend; its CUDA/NCCL dependency chain cannot resolve on Windows.
+          # Keep the extra available on Linux, but exclude it from the Windows lock/build target.
+          $pyproject = $pyproject.Replace('inference-vllm = ["vllm>=0.32.0"]', 'inference-vllm = ["vllm>=0.32.0; sys_platform == ''linux''"]')
+          if (-not $pyproject.Contains("[tool.uv]")) {
+            $uvConfig = "[tool.uv]" + [Environment]::NewLine + 'environments = ["sys_platform == ''win32'' and platform_machine == ''AMD64''"]' + [Environment]::NewLine + [Environment]::NewLine + "[tool.uv.sources]"
+            $pyproject = $pyproject.Replace("[tool.uv.sources]", $uvConfig)
+          }
+          $source = 'path = "rust/crates/ultron-python"'
+          $replacement = 'path = "wheels/' + $wheel.Name + '"'
+          if (-not $pyproject.Contains($source)) { throw "Could not find the native dependency source in pyproject.toml" }
+          Set-Content "pyproject.toml" ($pyproject.Replace($source, $replacement)) -Encoding utf8
+          uv lock
+          if ($LASTEXITCODE -ne 0) { throw "Could not regenerate uv.lock for the bundled native wheel" }
+          $tauri = "frontend/src-tauri/src/lib.rs"
+          $tauriText = Get-Content $tauri -Raw
+          $tauriText = $tauriText.Replace("https://github.com/codeWithNitish01/OpenUltron.git", "https://github.com/Alex1-brown/Ultron.git")
+          $tauriText = $tauriText.Replace("uv sync --extra desktop --extra inference-cloud --extra inference-google --group desktop-native", "uv sync --python cpython-3.12-windows-x86_64-none --extra desktop --extra inference-cloud --extra inference-google --group desktop-native")
+          $tauriText = $tauriText.Replace('            "sync",', '            "sync",' + [Environment]::NewLine + '            "--python",' + [Environment]::NewLine + '            "cpython-3.12-windows-x86_64-none",')
+          $tauriText = [regex]::Replace($tauriText, '(?s)    let cargo_bin = resolve_bin\("cargo"\);.*?    // Install dependencies automatically', "    // The native extension is precompiled in the fork wheel; Cargo is not needed on user PCs." + [Environment]::NewLine + [Environment]::NewLine + "    // Install dependencies automatically")
+          Set-Content $tauri $tauriText -Encoding utf8
           if (Test-Path "docs/getting-started/android.md") { Remove-Item "docs/getting-started/android.md" -Force }
           if (Test-Path "desktop/src-tauri/binaries/ollama-aarch64-apple-darwin") {
             Remove-Item "desktop/src-tauri/binaries/ollama-aarch64-apple-darwin" -Force
@@ -47,6 +89,7 @@ jobs:
             $json = Get-Content $cfg -Raw | ConvertFrom-Json
             $json.plugins.updater.active = $false
             $json.plugins.updater.endpoints = @()
+            $json.bundle | Add-Member -MemberType NoteProperty -Name resources -Value @("resources/**/*") -Force
             $json | ConvertTo-Json -Depth 100 | Set-Content $cfg -Encoding utf8
           }
           @'
@@ -57,7 +100,7 @@ jobs:
           This repository preserves the upstream Windows desktop application, interface and capabilities while excluding Android-only source and the upstream author's CI workflows.
           
           ## Build
-          Use Windows 10/11, Python 3.12, Node.js 22+, Rust stable and the dependencies in `pyproject.toml` and `frontend/package.json`.
+          Use Windows 10/11, Node.js 22+ and the dependencies in `pyproject.toml` and `frontend/package.json`. The native Rust extension is compiled on GitHub Actions and bundled as a wheel; Rust and Visual Studio Build Tools are not required on the user's PC.
           
           The first GitHub Actions run imports the upstream source and attempts a Windows desktop build. Downloadable installers appear under **Actions → Import OpenUltron Windows and build → Artifacts** if the build succeeds.
           
@@ -78,9 +121,50 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
           git commit -m "Import OpenUltron upstream as Windows-only derivative"
-          git fetch origin main
-          git rebase origin/main
-          git push origin HEAD:main
+          $targetBranch = $env:GITHUB_REF_NAME
+          git fetch origin $targetBranch
+          git rebase "origin/$targetBranch"
+          git push origin "HEAD:$targetBranch"
+      - name: Bundle offline Python backend
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $bundle = "frontend/src-tauri/resources"
+          $pythonRoot = Join-Path $bundle "python"
+          $site = Join-Path $pythonRoot "Lib/site-packages"
+          $backend = Join-Path $bundle "src"
+          New-Item -ItemType Directory -Force -Path $pythonRoot, $site, $backend | Out-Null
+
+          # The end-user PC receives a portable CPython runtime, not uv or a build toolchain.
+          $pythonZip = Join-Path $env:RUNNER_TEMP "python-3.12.10-embed-amd64.zip"
+          Invoke-WebRequest "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip" -OutFile $pythonZip
+          Expand-Archive -Path $pythonZip -DestinationPath $pythonRoot -Force
+          @"
+          python312.zip
+          .
+          Lib\site-packages
+          import site
+          "@ | Set-Content (Join-Path $pythonRoot "python312._pth") -Encoding ascii
+
+          # Install all desktop/backend dependencies into the portable runtime.
+          python -m pip install --disable-pip-version-check --no-warn-script-location --target $site ".[desktop,voice,ultron-desktop,browser,inference-cloud,inference-google]"
+          if ($LASTEXITCODE -ne 0) { throw "Could not install the offline Python dependencies" }
+          $nativeWheel = Get-ChildItem "wheels\openjarvis_rust-*.whl" | Select-Object -First 1
+          if (-not $nativeWheel) { throw "Prebuilt openjarvis_rust wheel is missing" }
+          python -m pip install --disable-pip-version-check --no-warn-script-location --no-deps --target $site $nativeWheel.FullName
+          if ($LASTEXITCODE -ne 0) { throw "Could not install the prebuilt Rust extension" }
+
+          # Keep backend source/configuration beside the bundled runtime.
+          Copy-Item "src" -Destination $backend -Recurse -Force
+          if (Test-Path "configs") { Copy-Item "configs" -Destination $backend -Recurse -Force }
+          if (Test-Path "scripts") { Copy-Item "scripts" -Destination $backend -Recurse -Force }
+          Copy-Item "pyproject.toml", "README.md" -Destination $backend -Force
+          if (Test-Path "LICENSE") { Copy-Item "LICENSE" -Destination $backend -Force }
+
+          # Smoke-test the exact embedded interpreter and native extension before packaging.
+          $embeddedPython = Join-Path $pythonRoot "python.exe"
+          & $embeddedPython -c "import ultron, openjarvis_rust; from ultron.cli import main; print('OFFLINE_BACKEND_OK')"
+          if ($LASTEXITCODE -ne 0) { throw "Bundled backend smoke test failed" }
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
@@ -89,14 +173,6 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - name: Set up npm
         run: npm install --global npm@11.19.0
-      - name: Install Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - name: Install uv
-        uses: astral-sh/setup-uv@v5
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
       - name: Install frontend dependencies
         working-directory: frontend
         run: npm ci
@@ -104,6 +180,10 @@ jobs:
         run: uv sync --locked --extra desktop --extra voice --extra ultron-desktop --extra browser --extra inference-cloud --extra inference-google --group desktop-native
       - name: Build Windows installer
         working-directory: frontend
+        env:
+          # Tauri's generated Windows build script can exceed the PE default 1 MiB stack
+          # while processing the bundled Python/backend resource tree.
+          RUSTFLAGS: "-C link-arg=/STACK:8388608"
         run: npm run tauri -- build --bundles nsis
       - name: Upload Windows installer
         uses: actions/upload-artifact@v4
